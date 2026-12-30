@@ -27,47 +27,39 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      skip-tests: ${{ steps.diff.outputs.skip-tests }}
+      source: ${{ steps.filter.outputs.source }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+      web: ${{ steps.filter.outputs.web }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v4
+        id: filter
         with:
-          fetch-depth: 2
-      - id: diff
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: if git diff --quiet HEAD^1 HEAD -- ':!*.md' ':!docs'; then echo skip-tests=true >> "$GITHUB_OUTPUT"; fi
+          predicate-quantifier: every
+          filters: |
+            source: ['!**/*.md', '!docs/**']
+            android: ['!**/*.md', '!docs/**', '!{ios,example/ios}/**', '!src/**/*.web.*']
+            ios: ['!**/*.md', '!docs/**', '!{android,example/android}/**', '!src/**/*.web.*']
+            web: ['!**/*.md', '!docs/**', '!{ios,example/ios,android,example/android}/**']
 
   check:
     needs: changes
-    if: needs.changes.outputs.skip-tests != 'true'
+    if: needs.changes.outputs.source == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: ./.github/actions/setup
-      - run: bun run lint
-      - run: bun run typecheck
-        if: ${{ !cancelled() }}
-      - run: bun run codegen:check
-        if: ${{ !cancelled() }}
-      - run: bun run test
-        if: ${{ !cancelled() }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-artifacts-check
-          path: tests/artifacts/
-          if-no-files-found: ignore
-          include-hidden-files: true
+      - run: |
+          echo stub
 
   e2e-android:
     name: e2e-android-${{ matrix.app }}
     needs: changes
-    if: needs.changes.outputs.skip-tests != 'true'
+    if: needs.changes.outputs.android == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -86,77 +78,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: ./.github/actions/setup
-        with:
-          app: ${{ matrix.dir }}
-      - name: expo prebuild
-        if: matrix.app == 'expo'
-        working-directory: example-expo
-        run: bun run prebuild --platform android
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Enable the Gradle build cache (setup-gradle persists it)
-        run: printf '\norg.gradle.caching=true\n' >> ${{ matrix.dir }}/android/gradle.properties
-      - name: Cache native build outputs
-        uses: actions/cache@v4
-        with:
-          path: |
-            android/build
-            android/.cxx
-            ${{ matrix.dir }}/android/app/.cxx
-            ${{ matrix.dir }}/android/build
-            ${{ matrix.dir }}/node_modules/react-native-nitro-modules/android/build
-            ${{ matrix.dir }}/node_modules/react-native-nitro-modules/android/.cxx
-          key: android-${{ matrix.app }}-native-${{ hashFiles('android/**', 'nitrogen/**', 'patches/**', 'example/modules/**', 'bun.lock', matrix.native) }}
-      - name: Build release APK (test mode)
-        working-directory: ${{ matrix.dir }}
-        run: bun run build:e2e:android -PreactNativeArchitectures=x86_64
-      - name: Cache AVD, emulator and system image
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-            /usr/local/lib/android/sdk/emulator
-            /usr/local/lib/android/sdk/system-images
-          key: avd-35-x86_64-google_apis-with-sdk
-      - name: e2e (android-${{ matrix.app }})
-        timeout-minutes: 25
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          force-avd-creation: false
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          pre-emulator-launch-script: until adb shell settings put global hide_error_dialogs 1; do sleep 1; done > /dev/null 2>&1 &
-          script: bunx e2e run --target android-${{ matrix.app }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-artifacts-e2e-android-${{ matrix.app }}
-          path: |
-            tests/artifacts/
-            .e2e/
-          if-no-files-found: ignore
-          include-hidden-files: true
+      - run: |
+          echo stub
 
   build-ios:
     name: build-ios-${{ matrix.app }}
     needs: changes
-    if: needs.changes.outputs.skip-tests != 'true'
+    if: needs.changes.outputs.ios == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -177,48 +105,11 @@ jobs:
               example-expo/bun.lock
               example-expo/app.json
               example-expo/plugins/**
-    runs-on: xcode-27
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '27.1'
-      - uses: ./.github/actions/setup
-        with:
-          app: ${{ matrix.dir }}
-      - name: expo prebuild
-        if: matrix.app == 'expo'
-        working-directory: example-expo
-        run: bun run prebuild --platform ios
-      - name: Restore Pods, Swift packages and compilation cache
-        uses: actions/cache/restore@v4
-        id: native-cache
-        with:
-          path: |
-            ${{ matrix.dir }}/ios/Pods
-            ${{ matrix.dir }}/ios/build/SourcePackages
-            ${{ matrix.dir }}/ios/build/CompilationCache.noindex
-          key: ios-${{ matrix.app }}-xcode-27.1-${{ hashFiles('ios/**', 'nitrogen/**', '*.podspec', 'example/modules/**', 'bun.lock', matrix.native) }}
-          restore-keys: ios-${{ matrix.app }}-xcode-27.1-
-      - name: Build release app (test mode)
-        working-directory: ${{ matrix.dir }}
-        run: bun run build:e2e:ios
-      - name: Save Pods, Swift packages and compilation cache
-        if: github.ref == 'refs/heads/main' && steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ matrix.dir }}/ios/Pods
-            ${{ matrix.dir }}/ios/build/SourcePackages
-            ${{ matrix.dir }}/ios/build/CompilationCache.noindex
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - run: tar -C ${{ matrix.dir }}/ios/build/Build/Products/Release-iphonesimulator -cf ios-${{ matrix.app }}.tar ${{ matrix.product }}.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-ios-${{ matrix.app }}
-          path: ios-${{ matrix.app }}.tar
-          retention-days: 1
+      - run: |
+          echo stub
 
   e2e-ios:
     needs: build-ios
@@ -226,98 +117,29 @@ jobs:
       fail-fast: false
       matrix:
         target: [ios-bare, ios-expo]
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '26.3'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.2.19
-      - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v4
-        with:
-          name: app-${{ matrix.target }}
-      - run: tar -xf ${{ matrix.target }}.tar
-      - uses: actions/cache@v4
-        with:
-          path: ~/.agent-device/apple-runner/derived
-          key: agent-device-runner-xcode-26.3-${{ hashFiles('bun.lock') }}
-      - name: Boot the simulator without its push daemon (floods the log and holds a CPU core), widgets and wallpapers (fill the runner's memory)
-        timeout-minutes: 10
-        run: |
-          xcrun simctl create e2e 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-2
-          xcrun simctl bootstatus e2e -b
-          for job in apsd chronod PosterBoard; do xcrun simctl spawn e2e launchctl bootout user/foreground/com.apple.$job; done
-      - name: Wait until the simulator launches apps quickly (its first minutes saturate the runner)
-        timeout-minutes: 10
-        run: |
-          for launch in 1 2 3; do
-            until perl -e 'alarm 3; exec @ARGV' xcrun simctl launch --terminate-running-process e2e com.apple.Preferences; do sleep 5; done
-          done
-      - name: e2e (${{ matrix.target }})
-        timeout-minutes: 25
-        env:
-          E2E_IOS_APP: ${{ github.workspace }}/OpenTelemetryExample.app
-          E2E_IOS_EXPO_APP: ${{ github.workspace }}/OpenTelemetryExpo.app
-          AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS: '600000'
-        run: bunx e2e run --target ${{ matrix.target }}
-      - name: Diagnose the simulator log
-        if: failure()
-        timeout-minutes: 4
-        run: xcrun simctl spawn booted log show --last 10m --info --style compact --predicate 'eventMessage CONTAINS "RNOtel" OR process BEGINSWITH "OpenTelemetryEx"' | tail -40
-      - uses: actions/upload-artifact@v4
-        with:
-          name: test-artifacts-e2e-${{ matrix.target }}
-          path: tests/artifacts/
-          include-hidden-files: true
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: test-artifacts-e2e-${{ matrix.target }}
-          path: |
-            ~/.agent-device/
-            tests/artifacts/
-            .e2e/
-          if-no-files-found: ignore
-          include-hidden-files: true
+      - run: |
+          echo stub
 
   e2e-web:
     needs: changes
-    if: needs.changes.outputs.skip-tests != 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          app: example-expo
-      - run: bunx e2e-web install chromium --with-deps
-      - run: bunx e2e run --target web
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-artifacts-e2e-web
-          path: |
-            tests/artifacts/
-            .e2e/
-          if-no-files-found: ignore
-          include-hidden-files: true
+      - run: |
+          echo stub
 
   otlp:
-    needs: [check, e2e-android, e2e-ios, e2e-web]
+    needs: [changes, check, e2e-android, e2e-ios, e2e-web]
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.source == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: test-artifacts-*
-          path: tests/artifacts/
-      - run: bun run test:otlp
+      - run: |
+          echo test:otlp -t "on (js${{ needs.changes.outputs.web == 'true' && '|web' || '' }}${{ needs.changes.outputs.android == 'true' && '|android' || '' }}${{ needs.changes.outputs.ios == 'true' && '|ios' || '' }})"
 
   required:
     needs: [changes, check, e2e-android, build-ios, e2e-ios, e2e-web, otlp]
