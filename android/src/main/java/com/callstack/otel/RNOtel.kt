@@ -132,3 +132,4 @@ object RNOtel {
     if (Build.VERSION.SDK_INT >= 28) Application.getProcessName()
     else File("/proc/self/cmdline").readText().substringBefore('\u0000').trim()
 }
+
