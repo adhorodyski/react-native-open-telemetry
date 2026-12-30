@@ -81,3 +81,4 @@ class HybridOtel: HybridOtelSpec {
     Promise.parallel { OtelCore.instance?.flush(timeoutMs: timeoutMs) }
   }
 }
+
